@@ -9,6 +9,7 @@ tags: [research, ingestion, agent, promremotewrite, prompb, protoparserutil, vmi
 status: complete
 last_updated: 2026-12-04
 last_updated_by: Claude Code (claude-opus-5-5)
+last_updated_note: "Weryfikacja 27 twierdzeń strukturalnych przez ast-grep 0.51.3 (+ grep dla zer); skorygowano liczności szwów w F7, kotwice klientów, zakres limitera współbieżności; dodano sekcję Weryfikacja strukturalna"
 ---
 
 # Research: przepływ Prometheus remote write (vminsert i bliźniak w vmagent)
@@ -48,7 +49,7 @@ Legenda: **[E]** to evidence (widziane w kodzie, git lub wyniku testu pod podan�
 
 1. `app/victoria-metrics/main.go:99-110`: `vmstorage.Init`, `StartIngestionRateLimiter`, `vminsert.Init` (relabel, stream aggregation, timeserieslimits; `app/vminsert/main.go:91-115`), `httpserver.Serve`. Na `:193` `vminsert.RequestHandler` dostaje żądanie przed vmselect.
 2. `app/vminsert/main.go:171`: 4 aliasy (`/prometheus/api/v1/write`, `/api/v1/write`, `/api/v1/push`, `/prometheus/api/v1/push`). Trasa nie sprawdza metody HTTP.
-3. `app/vminsert/main.go:172`: `HandleVMProtoServerHandshake`. Przy `?get_vm_proto_version` odpowiada 200 z treścią "1" (`lib/protoparser/protoparserutil/vmproto_handshake.go:13-19`, oznaczone jako deprecated). Klient w repo już tego nie wywołuje; jedynym wystąpieniem `get_vm_proto_version` poza testami jest `vmproto_handshake.go:15`.
+3. `app/vminsert/main.go:172`: `HandleVMProtoServerHandshake`. Przy `?get_vm_proto_version` odpowiada 200 z treścią "1" (`lib/protoparser/protoparserutil/vmproto_handshake.go:13-19`, oznaczone jako deprecated). Klient w repo już tego nie wywołuje: literał `get_vm_proto_version` występuje w `app/`, `lib/` i `apptest/` dokładnie raz, w `vmproto_handshake.go:15`, także licząc testy (ast-grep, V7).
 4. `app/vminsert/main.go:175-176`: `vm_http_requests_total{path="/api/v1/write",protocol="promremotewrite"}`, potem `promremotewrite.InsertHandler(r)`.
 5. `app/vminsert/promremotewrite/request_handler.go:24-29`:
    - `GetExtraLabels` (`?extra_label=` i etykiety ścieżki pushgateway);
@@ -243,23 +244,24 @@ Polecenia pomiaru (env `GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off`; prof
 
 ### F7. Blast radius
 
-**Szwy interfejsu [E]** (liczba importerów z grep, bez `vendor/`):
+**Szwy interfejsu [E]** (liczności zweryfikowane przez ast-grep z rozwiązywaniem importów, bez plików `_test.go` i `vendor/`; szczegóły w sekcji Weryfikacja strukturalna):
 
 | Szew | Definicja | Użytkownicy poza tym przepływem |
 |---|---|---|
-| `stream.Parse(r, isVMRemoteWrite, cb)` | `streamparser.go:22` | brak (tylko 2 handlery) |
-| `prompb.WriteRequest`, `TimeSeries`, `Label`, `Sample`, `MetricMetadata` | `lib/prompb/prompb.go:10/25/34/43/78` | **55 pakietów** nietestowych: 13 innych handlerów vmagent, 15 vminsert, vmalert, vmalert-tool, promscrape, streamaggr, promrelabel, storage/metricsmetadata, otel, apptest, `vmselect/prometheus/metadata_response.qtpl` (pośrednio) |
-| `(*WriteRequest).MarshalProtobuf` | `lib/prompb/marshal.go:13` | `pendingseries.go:315` (zapis do persistent queue), vmalert remotewrite, otel, apptest |
-| `ReadUncompressedData` + `writeconcurrencylimiter` | `compress_reader.go:34` | 7 innych parserów (datadog ×3, influx, newrelic, otel, opentsdbhttp) |
-| `GetExtraLabels` | `extra_labels.go:16` | 24 inne handlery |
-| `remotewrite.TryPush` / `ErrQueueFullHTTPRetry` | `remotewrite.go:428`, `:133` | 14 innych handlerów vmagent |
-| `InsertCtx.{TryPrepareLabels,WriteDataPointExt,FlushBufs,WriteMetadata}` | `insert_ctx.go:115/143/275/172` | 13–14 innych handlerów vminsert, `victoria-metrics/self_scraper` |
-| `VMInsertAPI` (`WriteRows`, `WriteMetadata`) | `lib/vminsertapi/api.go:26` | `self_scraper`; nazwy RPC `writeRows_v1`/`writeMetadata_v1` należą do protokołu klastra (gałąź `cluster`, **[U]**) |
-| `promremotewrite.InsertHandler` (vminsert) | `request_handler.go:23` | `app/vmalert-tool/unittest/unittest.go:91` (in-process) |
+| `stream.Parse(r, isVMRemoteWrite, cb)` | `streamparser.go:22` | brak: dokładnie 2 wywołania, `app/vminsert/promremotewrite/request_handler.go:29` i `app/vmagent/promremotewrite/request_handler.go:32` |
+| `prompb.WriteRequest`, `TimeSeries`, `Label`, `Sample`, `MetricMetadata` | `lib/prompb/prompb.go:10/25/34/43/78` | **55 pakietów** nietestowych (+6 tylko w testach): 14 innych pakietów handlerów vmagent, 13 innych w vminsert (12 bliźniaków + `prompush`), vmalert (4 pakiety), vmalert-tool, promscrape, streamaggr, promrelabel, storage, storage/metricsmetadata, otel pb/stream, apptest; `vmselect/prometheus/metadata_response.qtpl` pośrednio. `prompb.MetricMetadata` używa 11 pakietów |
+| `(*WriteRequest).MarshalProtobuf` | `lib/prompb/marshal.go:13` | 5 wywołań: `app/vmagent/remotewrite/pendingseries.go:315` (zapis do persistent queue), `app/vmalert/remotewrite/client.go:296`, `app/vmalert/remotewrite/debug_client.go:61`, `apptest/vmagent.go:211`, `apptest/client.go:707`. otel **nie** używa tej metody (ma własne `MetricsData.MarshalProtobuf`, `lib/protoparser/opentelemetry/pb/pb.go:68`) |
+| `ReadUncompressedData` | `compress_reader.go:34` | 7 innych parserów (datadogsketches, datadogv1, datadogv2, influx, newrelic, opentelemetry, opentsdbhttp); remote write jest jedynym z 8, który podaje content type `""` (`streamparser.go:26`) |
+| `writeconcurrencylimiter` (`IncConcurrency`, `GetReader`) | `concurrencylimiter.go:110`, `:44` | **15 parserów strumieniowych**: 8 przez `ReadUncompressedData` (`compress_reader.go:44`) i 8 bezpośrednio przez `GetReader` (csvimport, graphite, influx, native, opentsdb, prometheus, vmimport, zabbixconnector); influx korzysta z obu |
+| `GetExtraLabels` | `extra_labels.go:16` | 24 inne handlery (12 vmagent + 12 vminsert); graphite i opentsdb go nie wołają |
+| `remotewrite.TryPush` / `ErrQueueFullHTTPRetry` | `remotewrite.go:428`, `:133` | 14 innych pakietów handlerów vmagent; razem 16 wywołań w 15 pakietach (promremotewrite ma 2: `:73`, `:92`). Każde z 16 ma ten sam kształt `if !remotewrite.TryPush(…) { return remotewrite.ErrQueueFullHTTPRetry }` |
+| `InsertCtx.{TryPrepareLabels,WriteDataPointExt,FlushBufs,WriteMetadata}` | `insert_ctx.go:115/143/275/172` | wywołania poza promremotewrite: `TryPrepareLabels` 14, `FlushBufs` 15, `WriteDataPointExt` 5 (datadogsketches, datadogv1, datadogv2, opentelemetry, prompush), `WriteMetadata` 2 (opentelemetry, prompush). `GetInsertCtx` ma 13 wywołań (native, vmimport, influx go nie wołają). `self_scraper` **nie** używa `InsertCtx`: woła `VMInsertAPI` wprost (`app/victoria-metrics/self_scraper.go:96,108`), z pominięciem relabelingu, streamaggr i limitów |
+| `VMInsertAPI` (`WriteRows`, `WriteMetadata`) | `lib/vminsertapi/api.go:26` | 6 wywołań: `insert_ctx.go:193` (WriteMetadata), `:223` (WritePromMetadata), `:292` (FlushBufs), `common/streamaggr.go:278`, `self_scraper.go:96,108`; nazwy RPC `writeRows_v1`/`writeMetadata_v1` należą do protokołu klastra (gałąź `cluster`, **[U]**) |
+| `promremotewrite.InsertHandler` (vminsert) | `request_handler.go:23` | `app/vmalert-tool/unittest/unittest.go:91` (in-process); poza tym tylko `app/vminsert/main.go:176`. Wariant vmagent: tylko `app/vmagent/main.go:328`, `:644` |
 
 **Warstwy generowane i model [E]:**
 
-- `lib/prompb` jest pisany ręcznie (easyproto od c00524574; `marshal.go` to pozostałość gogoproto przeniesiona w b98e59275). Nie ma `.proto` ani `//go:generate`, więc **nic nie trzeba regenerować**.
+- `lib/prompb` jest pisany ręcznie (easyproto od c00524574; `marshal.go` to pozostałość gogoproto przeniesiona w b98e59275). Nie ma `.proto` ani `//go:generate` w `app/` i `lib/` (ast-grep i grep: 0), więc **nic nie trzeba regenerować**.
 - Generowane są natomiast:
   - quicktemplate (`make quicktemplate-gen`), gdy `MetricType` dociera do `metadata_response.qtpl`;
   - `dashboards/vm/*` (`make dashboards-sync`);
@@ -277,16 +279,16 @@ Polecenia pomiaru (env `GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off`; prof
   | handler vmagent (19) | `vmagent/remotewrite/remotewrite.go` 10, `prometheusimport` 9, bliźniak 7 |
   | `lib/prompb` (23) | `prompb_test.go` 8, CHANGELOG 6, `protoparser/prometheus/parser.go` 5, `promscrape/scrapework*` 5+4 |
 
-- **Bliźniacze klienty** `vmagent/remotewrite/client.go` ↔ `vmalert/remotewrite/client.go`: 10 razem, 109 tylko vmagent, 24 tylko vmalert. Logika nagłówków i kodowania jest zduplikowana (`vmalert/remotewrite/client.go:385-419`).
+- **Bliźniacze klienty** `vmagent/remotewrite/client.go` ↔ `vmalert/remotewrite/client.go`: 10 razem, 109 tylko vmagent, 24 tylko vmalert. Ustawianie nagłówków protokołu istnieje w **3 kopiach**: `app/vmagent/remotewrite/client.go:407-411`, `app/vmalert/remotewrite/client.go:384-388`, `app/vmalert/remotewrite/debug_client.go:80-83` (ten ostatni zawsze zstd).
 
 **Checklista „zmieniasz X → dotknij Y”** (typ dowodu w nawiasie):
 
 - Handler w jednym binarium → bliźniak w drugim, z ręczną weryfikacją parytetu (co-change + graf).
 - Pola i typy `prompb` → do 55 pakietów; zwykle otel, promscrape, metricsmetadata, `metadata_response.qtpl` + `make quicktemplate-gen`, `apptest/tests/metricsmetadata_test.go` (co-change 4ac40d955, d1680063f).
 - `marshal.go` lub kodowanie → `pendingseries.go`, `remotewrite.go` i zgodność ze starymi blokami w kolejce (co-change c82127b6d + inference).
-- `ReadUncompressedData` lub limiter → 8 innych parserów strumieniowych (graf; co-change d107dee9c, ad34a5eb5).
-- `TryPush` / `PushCtx` → 15 handlerów vmagent (graf).
-- Kompresja, nagłówki lub downgrade 400/415 → klient vmalert, `debug_client.go`, fallback w `streamparser.go` (co-change 9479007c1 / 8e9af3911).
+- `ReadUncompressedData` → 7 innych parserów; `writeconcurrencylimiter` → 14 innych parserów strumieniowych (8 + 8 z jednym wspólnym, influx) (ast-grep; co-change d107dee9c, ad34a5eb5).
+- `TryPush` → 15 pakietów handlerów vmagent, 16 wywołań; `GetPushCtx` → 14 pakietów (influx go nie woła) (ast-grep).
+- Kompresja, nagłówki lub downgrade 400/415 → klient vmalert (`client.go:384-388`), `debug_client.go:80-83`, fallback w `streamparser.go` (co-change 9479007c1 / 8e9af3911).
 - Metryki ścieżki → `dashboards/*.json` + `make dashboards-sync`, `deployment/docker/rules/alerts-{single-node,vmagent,health}.yml` (grep).
 - Zmiana widoczna dla użytkownika → `docs/victoriametrics/changelog/CHANGELOG.md` (konwencja, linter CI), `docs/victoriametrics/vmagent.md`.
 
@@ -297,7 +299,7 @@ Każda pozycja: dowód, a potem interpretacja. Kolejność według wpływu na da
 | # | Dług | Evidence | Inference (wpływ) |
 |---|---|---|---|
 | TD1 | **Ręcznie utrzymywane bliźniacze handlery, które już się rozjechały** | 7 commitów razem / 20 osobno; 12 mies.: vmagent 4, vminsert 0; różnice 4, 5, 10, 13 z F3 | poprawka w jednym binarium nie dociera do drugiego; brak testów parytetu (TD3) |
-| TD2 | **Rozbieżna semantyka `streamAggr.keepInput && dropInput`** | `insert_ctx.go:280-283,303-306` vs `remotewrite.go:529-534` | ta sama konfiguracja daje różne dane w single-node i vmagent; brak testu (0% pokrycia `dropAggregatedRows`) |
+| TD2 | **Rozbieżna semantyka `streamAggr.keepInput && dropInput`** | `insert_ctx.go:280-283,303-306` vs `remotewrite.go:529-534` (globalnie) i `:1155-1163` (per URL); `dropUnaggregatedSeries` jest wołane tylko w vmagent (`:533`, `:1163`), vminsert ma jedno wywołanie `dropAggregatedRows` (`insert_ctx.go:282`) | ta sama konfiguracja daje różne dane w single-node i vmagent; brak testu (0% pokrycia `dropAggregatedRows`) |
 | TD3 | **Brak testów ścieżek błędów i handlera vmagent** | F6: fallbacki dekompresji, limity rozmiaru, timeout limitera (503), błędy protobuf, read-only (503), `TryPush` (0%), handler vmagent (brak testów) | regresje zgodności z persistent queue (#5301) i backpressure nie zostaną wykryte; jedyne testy statusu ≠ 204 są pomijane |
 | TD4 | **Testy integracyjne vmagent → `/api/v1/write` i klastra wyłączone** | `Makefile:515` `-skip="^Test(Cluster\|Mixed\|Legacy).*"`; `vmagent_remotewrite_test.go:508`, `vmstorage_remotewrite_test.go` | trasa multitenant i 4xx/5xx nie mają żadnego testu w CI tego repo |
 | TD5 | **Trwały downgrade protokołu po dowolnym 400** | `client.go:470-483` (`canDowngradeVMProto.Swap(false)`); serwer zwraca 400 dla każdego błędu domyślnie (`httpserver.go:779`) | jeden błędny blok (np. za duże body, zły `extra_label`) przełącza vmagent na snappy do restartu, bez flagi `force*` |
@@ -305,8 +307,57 @@ Każda pozycja: dowód, a potem interpretacja. Kolejność według wpływu na da
 | TD7 | **Wsteczna kompatybilność bez wersjonowania** | fallbacki zstd↔snappy (`streamparser.go:42-76`); persistent queue bez wersji formatu; handshake `get_vm_proto_version` deprecated, nieużywany przez klienta, ale nadal wystawiany (i pominięty na `:642`) | kodu nie da się bezpiecznie usunąć bez wiedzy, które wersje vmagent są w użyciu; trasa multitenant ma niespójne API |
 | TD8 | **Niedokończona poprawka data race (#11507)** | 9479007c1 zmienił 9 plików; rewert 8e9af3911 cofnął 5. W `lib/httputil/transport_lb.go` (+test), `lib/promauth/config.go` i `lib/awsapi/config_test.go` zmiany zostały; w `app/vmalert/remotewrite/client.go` rewert odwrócił 2 z 13 zmienionych linii | wyścig w wysyłce nie jest jawnie rozwiązany; pozostałe fragmenty mogą być zamierzone **[U]** |
 | TD9 | **Martwy fast path w vmagent** | `request_handler.go:38-40` wymaga `!prommetadata.IsEnabled()`, a domyślnie `true` (`metadata.go:5`); brak testu | optymalizacja c82127b6d nie działa w domyślnej konfiguracji i jest nietestowana (aliasuje bufory parsera) |
-| TD10 | **Duplikacja klienta remote write vmagent / vmalert** | logika nagłówków w obu (`vmagent/.../client.go:405-411`, `vmalert/.../client.go:385-419`); 10 commitów razem vs 133 osobno | zmiana protokołu wymaga dwóch niezależnych implementacji |
+| TD10 | **Duplikacja klienta remote write vmagent / vmalert** | nagłówki protokołu w 3 kopiach (`vmagent/.../client.go:407-411`, `vmalert/.../client.go:384-388`, `vmalert/.../debug_client.go:80-83`); 10 commitów razem vs 133 osobno | zmiana protokołu wymaga dwóch niezależnych implementacji |
 | TD11 | **Brak Remote Write 2.0** | `docs/victoriametrics/integrations/prometheus.md:81-83` | ciało RW 2.0 zostanie odrzucone jako 400 albo zdekodowane jako v1 (brak 415 po stronie serwera) **[I]** |
+
+## Weryfikacja strukturalna (ast-grep)
+
+Dodane 2026-12-04. Narzędzie: ast-grep 0.51.3, zakres `app/`, `lib/`, `apptest/` (bez `vendor/`), pliki `_test.go` pominięte, chyba że wiersz mówi inaczej.
+
+**Metoda.** Wywołania dopasowuje reguła `kind: call_expression` z regexem na polu `function`. Kwalifikator pakietu jest rozwiązywany przez `import_spec` danego pliku, łącznie z aliasami. Bez tego `stream.Parse` łapałby 15 różnych pakietów `stream`, bo każdy protokół ma własny.
+
+**Zera.** Każde zero z ast-grep sprawdziłem grepem:
+
+- V10, V19, V22 (V22 też przez `find`): **realny brak**.
+- `w.WriteHeader(http.StatusNoContent)`: **błąd wzorca**. Goły wzorzec wywołania w Go dał 0, a grep i reguła `kind` znalazły 6 wystąpień w `app/vminsert/main.go` i 12 w `app/vmagent/main.go`.
+
+Wyniki surowe: `sgcheck.py` i `sgcheck.out` w scratchpadzie sesji (nietrwałe).
+
+| ID | Twierdzenie z raportu | Werdykt | Dowód (ast-grep) |
+|---|---|---|---|
+| V1 | `stream.Parse` (promremotewrite) ma tylko 2 wywołania | **potwierdzone** | `app/vminsert/promremotewrite/request_handler.go:29`, `app/vmagent/promremotewrite/request_handler.go:32` |
+| V2 | `ReadUncompressedData`: 7 innych parserów | **potwierdzone** | 8 wywołań w `lib/protoparser/{datadogsketches:19, datadogv1:20, datadogv2:20, influx:47, newrelic:26, opentelemetry:58, opentsdbhttp:31, promremotewrite:26}/stream/streamparser.go` |
+| V3 | checklista: „limiter → 8 innych parserów” | **obalone → doprecyzowane** | limiter ma 2 wejścia: `IncConcurrency` przez `compress_reader.go:44` (8 parserów) i `GetReader` (`concurrencylimiter.go:44`) w 8 innych: `{csvimport:37, graphite:30, influx:64, native:23, opentsdb:30, prometheus:29, vmimport:26, zabbixconnector:29}/stream/streamparser.go`. Razem 15 parserów, influx w obu |
+| V4 | content type zawsze `""` na tej ścieżce | **potwierdzone + doprecyzowane** | jedyne wywołanie z `""` jako 2. argumentem w repo: `lib/protoparser/promremotewrite/stream/streamparser.go:26` |
+| V5 | `GetExtraLabels`: 24 inne handlery | **potwierdzone** | 26 wywołań: 13 w `app/vminsert/*` i 13 w `app/vmagent/*` (`promremotewrite` `:24` / `:27`); graphite i opentsdb nie wołają |
+| V6 | `TryPush`: 14 innych handlerów / „15 handlerów” | **potwierdzone + doprecyzowane** | 16 wywołań w 15 pakietach (`promremotewrite:73`, `:92`); 16 identycznych `return remotewrite.ErrQueueFullHTTPRetry` (np. `promremotewrite:74`, `:93`, `influx:134`) |
+| V7 | `get_vm_proto_version` jedyne poza testami w `vmproto_handshake.go:15` | **doprecyzowane** | jedyne wystąpienie literału w ogóle, testy włącznie |
+| V8 | handshake tylko w `vminsert/main.go:172` i `vmagent/main.go:324`, brak na `:642` | **potwierdzone** | 2 wywołania `HandleVMProtoServerHandshake` |
+| V9 | 7 pętli `for len(src) > 0` w `write_request_unmarshaler.go:77,129,240,349,582,611,656` | **potwierdzone** | dokładnie te 7 linii; w `lib/prompb` nie ma innych |
+| V10 | brak ręcznych pętli `binary.Uvarint` w `lib/prompb` i `stream` | **potwierdzone** | ast-grep 0. Grep zero potwierdza: wszystkie nietestowe trafienia `Varint` to koder (14 linii w `lib/prompb/marshal.go`, `encodeVarint`) |
+| V11 | `insertRowsFast` tylko w vmagent | **potwierdzone** | 1 deklaracja: `app/vmagent/promremotewrite/request_handler.go:86` |
+| V12 | vminsert liczy wiersze przed flushem, vmagent po pushu | **potwierdzone** | vminsert `rowsInserted.Add` `:72` < `FlushBufs` `:75`; vmagent `TryPush` `:73` < `Add` `:76`, fast path `:92` < `:95` |
+| V13 | fast path zależny od `prommetadata.IsEnabled()` | **potwierdzone** | `app/vmagent/promremotewrite/request_handler.go:38`, `:65`; łącznie 14 wywołań `IsEnabled` w repo |
+| V14 | `prompb`: 55 importerów; „13 innych handlerów vmagent, 15 vminsert” | **55 potwierdzone; podział obalony** | 55 pakietów nietestowych, 61 z testami. Handlery: vmagent 15 pakietów (14 poza promremotewrite), vminsert 14 (13 poza promremotewrite, w tym `prompush`) |
+| V15 | `MarshalProtobuf` używa m.in. otel | **obalone** | 5 wywołań na `prompb.WriteRequest`: `pendingseries.go:315`, `vmalert/remotewrite/client.go:296`, `debug_client.go:61`, `apptest/vmagent.go:211`, `apptest/client.go:707`. `apptest/client.go:812` to `otlppb.MetricsData` |
+| V16 | `InsertCtx`: „13–14 innych handlerów, self_scraper” | **doprecyzowane, self_scraper obalony** | `TryPrepareLabels` 15 wywołań, `FlushBufs` 16, `WriteDataPointExt` 6, `InsertCtx.WriteMetadata` 3 (`opentelemetry:89`, `prompush/push.go:47`, `promremotewrite:79`). `self_scraper.go:96,108` woła `VMInsertAPI` wprost |
+| V17 | `VMInsertAPI` używane w `insert_ctx.go:292`, `streamaggr.go:278`, self_scraper | **doprecyzowane** | 6 wywołań; dochodzą `insert_ctx.go:193` (WriteMetadata) i `:223` (WritePromMetadata) |
+| V18 | `promremotewrite.InsertHandler` (vminsert) używany przez vmalert-tool | **potwierdzone** | `app/vminsert/main.go:176`, `app/vmalert-tool/unittest/unittest.go:91`; vmagent: `app/vmagent/main.go:328`, `:644` |
+| V19 | 400 zamiast 413 przy za dużym body | **potwierdzone** | 0 użyć `http.StatusRequestEntityTooLarge` w `app/vminsert`, `lib/protoparser`, `lib/writeconcurrencylimiter`; grep (`413`): 0 |
+| V20 | „16 zduplikowanych pakietów, bez wzajemnych importów” (mapa) | **doprecyzowane** | 15 par pakietów protokołów z `InsertHandler*` + `common`; 0 importów krzyżowych |
+| V21 | 503 z limitera i storage | **potwierdzone** | 4 literały `ErrorWithStatusCode{…StatusServiceUnavailable}`: `concurrencylimiter.go:127`, `insert_ctx.go:195`, `:225`, `:297` |
+| V22 | brak `.proto` i `//go:generate` | **potwierdzone** | ast-grep (`kind: comment`): 0; grep: 0; `find -name '*.proto'`: 0 |
+| V23 | nagłówki protokołu zduplikowane w 2 klientach (`vmalert/.../client.go:385-419`) | **doprecyzowane** | 3 kopie: `vmagent/remotewrite/client.go:407-411`, `vmalert/remotewrite/client.go:384-388`, `vmalert/remotewrite/debug_client.go:80-83` |
+| V24 | rozbieżność `keepInput && dropInput` | **potwierdzone + rozszerzone** | `dropUnaggregatedSeries` tylko w vmagent (`remotewrite.go:533` globalnie, `:1163` per URL); vminsert: jedno `dropAggregatedRows` (`insert_ctx.go:282`) |
+| V25 | vminsert odrzuca puste wartości etykiet, vmagent nie | **potwierdzone** | `if len(value) == 0` w `AddLabel`: `app/vminsert/common/insert_ctx.go:255`. W `app/vmagent/promremotewrite` i `app/vmagent/common` brak takiego warunku (ast-grep 0; grep znajduje tylko złożony warunek fast path `:38`) |
+| V26 | brak testów w pakietach ścieżki | **potwierdzone + rozszerzone** | 0 plików `_test.go` w 6 pakietach: oba `promremotewrite`, `promremotewrite/stream`, `writeconcurrencylimiter`, `prommetadata`, `app/vmagent/common` |
+| V27 | `WriteRequestUnmarshaler` używany tylko przez stream (+ test vmalert) | **potwierdzone** | `streamparser.go:80`; testy: `lib/prompb/write_request_unmarshaler_test.go:439`, `_timing_test.go:59,91`, `app/vmalert/remotewrite/client_test.go:187` |
+
+**Skutki dla wniosków.** Żadna korekta nie zmienia odpowiedzi na Q1–Q4. Najważniejsze zmiany:
+
+- **V3.** Blast radius limitera współbieżności jest prawie dwa razy większy, niż podawał raport: 15 parserów zamiast 8.
+- **V16.** `self_scraper` omija `InsertCtx`, więc nie dotyczy go zmiana relabelingu ani streamaggr w `insert_ctx.go`.
+- **V15.** otel nie zależy od `prompb.(*WriteRequest).MarshalProtobuf`.
 
 ## Code References
 
@@ -340,9 +391,9 @@ Każda pozycja: dowód, a potem interpretacja. Kolejność według wpływu na da
 
   | Twierdzenie | Ocena |
   |---|---|
-  | „16 handler packages duplicated; neither imports the other” | **potwierdzone** dla `promremotewrite` (różne pakiety `common`) |
-  | „`lib/prompb` 54 importers” | **częściowe**: grep daje 55 pakietów nietestowych; różnica metody (grep vs `go list`), nie zmiana kodu **[I]** |
-  | „52 of 75 ingestion packages have no tests” | **potwierdzone dla tej ścieżki**: oba pakiety `promremotewrite` i pakiet `stream` nie mają `_test.go` |
+  | „16 handler packages duplicated; neither imports the other” | **doprecyzowane**: 15 par pakietów protokołów deklaruje `InsertHandler*` w obu binariach, a 16. katalog to `common` o różnej zawartości; między bliźniakami jest 0 importów krzyżowych (ast-grep) |
+  | „`lib/prompb` 54 importers” | **częściowe**: ast-grep (`import_spec`) i grep dają 55 pakietów nietestowych i 61 z testami; różnica metody (`go list` vs analiza plików), nie zmiana kodu **[I]** |
+  | „52 of 75 ingestion packages have no tests” | **potwierdzone dla tej ścieżki**: 0 plików `_test.go` w obu pakietach `promremotewrite`, w `promremotewrite/stream`, `writeconcurrencylimiter`, `prommetadata` i `app/vmagent/common` |
   | „almost never co-change” (twins) | **potwierdzone**: 26% razem, 0 w ostatnich 12 miesiącach |
   | „data-race fix reverted; whether a complete fix landed is unknown” | **potwierdzone i uzupełnione**: rewert był częściowy (TD8); pełna poprawka nadal **[U]** |
   | Firehose infinite loop #11424 jako tło ryzyka | **nie dotyczy tej ścieżki** w zakresie przeglądu statycznego (F5) |
