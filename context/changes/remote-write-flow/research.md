@@ -116,7 +116,7 @@ sequenceDiagram
   H->>IC: FlushBufs: streamaggr/dedup, ingestion rate limiter
   IC->>ST: VMInsertAPI.WriteRows (read-only → 503)
   ST->>LS: AddRows → add(): TSID cache/indexDB → MustAddRows → rawRows
-  H->>IC: WriteMetadata (if -enableMetadata; error → 503)
+  H->>IC: WriteMetadata (if -enableMetadata, error → 503)
   IC->>ST: WriteMetadata → metadataStorage.Add
   H-->>VI: nil | error
   VI-->>C: 204 | 400 (default) | 503 (status from %w chain)
@@ -157,7 +157,7 @@ flowchart LR
   R -->|false| E["429 ErrQueueFullHTTPRetry"]
   R --> W["rwctx per URL:<br/>relabel/streamaggr → pendingSeries"]
   W --> Q["marshal + zstd|snappy<br/>→ FastQueue (memory / disk)"]
-  Q --> O["client.sendBlockHTTP<br/>retry/backoff; 409 drop;<br/>400/415: zstd→snappy downgrade or drop"]
+  Q --> O["client.sendBlockHTTP<br/>retry/backoff, 409 drop,<br/>400/415: zstd→snappy downgrade or drop"]
 ```
 
 ### F3. Bliźniacze handlery: porównanie (Q1) [E] dla różnic, werdykt [I]
@@ -299,7 +299,7 @@ Każda pozycja: dowód, a potem interpretacja. Kolejność według wpływu na da
 | TD1 | **Ręcznie utrzymywane bliźniacze handlery, które już się rozjechały** | 7 commitów razem / 20 osobno; 12 mies.: vmagent 4, vminsert 0; różnice 4, 5, 10, 13 z F3 | poprawka w jednym binarium nie dociera do drugiego; brak testów parytetu (TD3) |
 | TD2 | **Rozbieżna semantyka `streamAggr.keepInput && dropInput`** | `insert_ctx.go:280-283,303-306` vs `remotewrite.go:529-534` | ta sama konfiguracja daje różne dane w single-node i vmagent; brak testu (0% pokrycia `dropAggregatedRows`) |
 | TD3 | **Brak testów ścieżek błędów i handlera vmagent** | F6: fallbacki dekompresji, limity rozmiaru, timeout limitera (503), błędy protobuf, read-only (503), `TryPush` (0%), handler vmagent (brak testów) | regresje zgodności z persistent queue (#5301) i backpressure nie zostaną wykryte; jedyne testy statusu ≠ 204 są pomijane |
-| TD4 | **Testy integracyjne vmagent → `/api/v1/write` i klastra wyłączone** | `Makefile:515` `-skip="^Test(Cluster|Mixed|Legacy).*"`; `vmagent_remotewrite_test.go:508`, `vmstorage_remotewrite_test.go` | trasa multitenant i 4xx/5xx nie mają żadnego testu w CI tego repo |
+| TD4 | **Testy integracyjne vmagent → `/api/v1/write` i klastra wyłączone** | `Makefile:515` `-skip="^Test(Cluster\|Mixed\|Legacy).*"`; `vmagent_remotewrite_test.go:508`, `vmstorage_remotewrite_test.go` | trasa multitenant i 4xx/5xx nie mają żadnego testu w CI tego repo |
 | TD5 | **Trwały downgrade protokołu po dowolnym 400** | `client.go:470-483` (`canDowngradeVMProto.Swap(false)`); serwer zwraca 400 dla każdego błędu domyślnie (`httpserver.go:779`) | jeden błędny blok (np. za duże body, zły `extra_label`) przełącza vmagent na snappy do restartu, bez flagi `force*` |
 | TD6 | **Niespójne liczniki i kody** | `vm_rows_inserted_total` przed flushem (`request_handler.go:72` vs `:75`); metadane zapisywane po wierszach, a błąd daje 503 po zapisaniu wierszy (`insert_ctx.go:193-199`); przekroczenie rozmiaru = 400 zamiast 413; nazwy `vm_metadata_rows_inserted_total` vs `vmagent_metadata_inserted_total` | zawyżone metryki przy 503; klient ponawia już zapisane wiersze (duplikaty deduplikowane w storage **[U]**) |
 | TD7 | **Wsteczna kompatybilność bez wersjonowania** | fallbacki zstd↔snappy (`streamparser.go:42-76`); persistent queue bez wersji formatu; handshake `get_vm_proto_version` deprecated, nieużywany przez klienta, ale nadal wystawiany (i pominięty na `:642`) | kodu nie da się bezpiecznie usunąć bez wiedzy, które wersje vmagent są w użyciu; trasa multitenant ma niespójne API |
