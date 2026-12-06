@@ -1,9 +1,9 @@
 ---
 change_id: refactor-opportunities
 title: Rank refactor opportunities from the remote write tech-debt analysis
-status: planned
+status: plan_reviewed
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 archived_at: null
 ---
 

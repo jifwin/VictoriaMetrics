@@ -12,7 +12,7 @@ Zasady przyjęte dla tego planu (decyzja użytkownika):
 
 - wąski zakres, bez redefinicji flag;
 - przed zmianą nietestowanego kodu najpierw test charakteryzujący, który przypina dzisiejsze zachowanie;
-- każda faza to osobny commit, który można wycofać pojedynczym `git revert`;
+- każda faza to osobny commit; fazy zmieniające zachowanie (4, 5, 7) wycofuje się czysto pojedynczym `git revert` w odwrotnej kolejności (7 → 5 → 4);
 - pierwsza faza jest najtańsza i od niczego nie zależy;
 - każda faza ma kryteria automatyczne i ręczne;
 - **nowa walidacja trafia do kodu wyłączona, a włącza ją osobna faza** (dotyczy N3: fazy 6 i 7).
@@ -96,7 +96,7 @@ Kolejność: najpierw osłony, potem refaktor bez zmiany zachowania, na końcu z
    - faza 6 dodaje kod walidacji za nieeksportowanym przełącznikiem pakietowym (nie flagą CLI) z wartością `false`;
    - faza 7 to jednolinijkowe włączenie plus aktualizacja testu i CHANGELOG.
 
-Każdą zmianę zachowania wycofuje pojedynczy `git revert` jej commita. Wpisy CHANGELOG są per faza (osobne linie), więc rewert jednej fazy nie narusza wpisów innej.
+Zmiany zachowania (fazy 4, 5, 7) wycofują się czysto pojedynczym `git revert` w odwrotnej kolejności: 7 → 5 → 4. Rewert poza tą kolejnością (np. sama faza 4 przy obecnych 5 i 7) wymaga ręcznego rozwiązania konfliktów: w CHANGELOG (sąsiednie linie BUGFIX, ręcznie numerowane Update Notes 4–6 do przenumerowania), w `FlushBufs` (faza 5 ląduje w bloku przepisanym przez fazę 4) i w tabeli testów `streamaggr_test.go` (fazy 4 i 5 zmieniają tę samą tabelę).
 
 ## Critical Implementation Details
 
@@ -279,7 +279,7 @@ Pierwsza zmiana zachowania. Przy `-streamAggr.keepInput` + `-streamAggr.dropInpu
 - Stary filtr zniknął: `grep -rn "dropAggregatedRows" app/` nic nie zwraca
 - Testy polityki i vmagent nadal przechodzą: `PATH=$HOME/sdk/go1.27.4/bin:$PATH go test -tags synctest ./lib/streamaggr/ -count=1 && PATH=$HOME/sdk/go1.27.4/bin:$PATH go test ./app/vmagent/remotewrite/ -count=1`
 - Vet i formatowanie są czyste: `PATH=$HOME/sdk/go1.27.4/bin:$PATH go vet ./app/vminsert/...` i `gofmt -l -s app/vminsert` zwraca pustą listę
-- CHANGELOG zawiera wpis: `grep -n "9724" docs/victoriametrics/changelog/CHANGELOG.md` zwraca linię z sekcji `## tip`
+- CHANGELOG zawiera wpis: `sed -n '/^## tip/,/^## \[/p' docs/victoriametrics/changelog/CHANGELOG.md | grep -n "9724"` zwraca linię (sekcja `## tip`; dziś 0 trafień)
 
 #### Manual Verification:
 
@@ -332,7 +332,7 @@ Druga zmiana zachowania. W trybie `-streamAggr.dedupInterval` bez `-streamAggr.c
 
 - Testy vminsert przechodzą: `PATH=$HOME/sdk/go1.27.4/bin:$PATH go test ./app/vminsert/common/ -count=1`
 - Vet i formatowanie są czyste: `PATH=$HOME/sdk/go1.27.4/bin:$PATH go vet ./app/vminsert/...` i `gofmt -l -s app/vminsert` zwraca pustą listę
-- CHANGELOG zawiera wpis o dedup: `grep -n "dedupInterval" docs/victoriametrics/changelog/CHANGELOG.md` zwraca nową linię BUGFIX w sekcji `## tip`
+- CHANGELOG zawiera wpis o dedup: `sed -n '/^## tip/,/^## \[/p' docs/victoriametrics/changelog/CHANGELOG.md | grep -n "streamAggr.dedupInterval.*streamAggr.keepInput"` zwraca linię BUGFIX (sekcja `## tip`; dziś 0 trafień, a samo `dedupInterval` trafia 6× w starszych wydaniach)
 
 #### Manual Verification:
 
@@ -416,7 +416,7 @@ Osobny krok włączający sprawdzenie z fazy 6. Single-node zaczyna odrzucać co
 
 **File**: `docs/victoriametrics/changelog/CHANGELOG.md` (sekcja `## tip`)
 
-**Intent**: Osobny wpis BUGFIX dla vmsingle (odrzucenie `keep_metric_names` + `-streamAggr.keepInput`, jak w vmagent) i osobne Update Note: taki config zatrzyma start (a reload po SIGHUP zostanie odrzucony z zachowaniem poprzedniego configu). Przed aktualizacją usuń `keep_metric_names` albo `-streamAggr.keepInput`.
+**Intent**: Osobny wpis BUGFIX dla vmsingle (odrzucenie `keep_metric_names` + `-streamAggr.keepInput`, jak w vmagent) i osobne Update Note: taki config zatrzyma start (a reload po SIGHUP zostanie odrzucony z zachowaniem poprzedniego configu), a `-dryRun` (`CheckStreamAggrConfig`, wywoływane z `app/victoria-metrics/main.go`) zakończy się błędem — dotyczy to też walidacji configów w CI. Przed aktualizacją usuń `keep_metric_names` albo `-streamAggr.keepInput`.
 
 **Contract**: Osobne linie, format jak w fazie 4.
 
@@ -428,16 +428,17 @@ Osobny krok włączający sprawdzenie z fazy 6. Single-node zaczyna odrzucać co
 - Przełącznik jest włączony: `grep -n "streamAggrValidateKeepInput *= *true" app/vminsert/common/streamaggr.go` zwraca linię (albo równoważna nazwa z fazy 6)
 - Pełny zestaw pakietów zmiany przechodzi: `PATH=$HOME/sdk/go1.27.4/bin:$PATH go test -tags synctest ./lib/streamaggr/ ./app/vminsert/... ./app/vmagent/... -count=1`
 - Vet i formatowanie są czyste: `PATH=$HOME/sdk/go1.27.4/bin:$PATH go vet ./app/vminsert/... ./app/vmagent/...` i `gofmt -l -s app lib/streamaggr` zwraca pustą listę
-- CHANGELOG zawiera wpis: `grep -n "keep_metric_names" docs/victoriametrics/changelog/CHANGELOG.md` zwraca linię z sekcji `## tip`
+- CHANGELOG zawiera wpis: `sed -n '/^## tip/,/^## \[/p' docs/victoriametrics/changelog/CHANGELOG.md | grep -n "keep_metric_names"` zwraca linię (sekcja `## tip`; dziś 0 trafień)
 
 #### Manual Verification:
 
 - Smoke test single-node:
   - config z `keep_metric_names: true` + `-streamAggr.keepInput` → proces kończy start z błędem o `keep_metric_names`;
   - bez `-streamAggr.keepInput` startuje poprawnie;
-  - podmiana configu na niedozwolony i SIGHUP → błąd reloadu w logu, poprzedni config dalej działa.
+  - podmiana configu na niedozwolony i SIGHUP → błąd reloadu w logu, poprzedni config dalej działa;
+  - `-dryRun` z tym configiem i `-streamAggr.keepInput` → niezerowy kod wyjścia i błąd o `keep_metric_names`; bez `-streamAggr.keepInput` → kod 0.
 - `make check-all` (z `golangci-lint`) przechodzi lokalnie albo w CI na PR
-- Przegląd całości: 7 commitów, każdy z jednym celem; `git revert` dowolnej z faz 4, 5 i 7 przechodzi bez konfliktów w kodzie
+- Przegląd całości: 7 commitów, każdy z jednym celem; na tymczasowej gałęzi `git revert` faz 7, 5, 4 w tej kolejności przechodzi bez konfliktów (CHANGELOG, kod i testy)
 
 **Implementation Note**: Po przejściu weryfikacji automatycznej zatrzymaj się na ręczne potwierdzenie przed scaleniem.
 
@@ -476,7 +477,7 @@ Nie ma migracji danych. Zmiany zachowania dotyczą tylko konfiguracji single-nod
 - sam dedup + keepInput nie zapisuje już surowych próbek obok zdeduplikowanych;
 - `keep_metric_names` + keepInput blokuje start.
 
-Rollback każdej z nich to `git revert` odpowiedniego commita (faza 4, 5 lub 7).
+Rollback to `git revert` odpowiednich commitów w odwrotnej kolejności (7 → 5 → 4); wycofanie pojedynczej fazy poza tą kolejnością wymaga ręcznego rozwiązania konfliktów i przenumerowania Update Notes (patrz „Implementation Approach”).
 
 ## References
 
@@ -590,6 +591,6 @@ Rollback każdej z nich to `git revert` odpowiedniego commita (faza 4, 5 lub 7).
 
 #### Manual
 
-- [ ] 7.6 Smoke test single-node: start z błędem, start bez keepInput, SIGHUP odrzucony
+- [ ] 7.6 Smoke test single-node: start z błędem, start bez keepInput, SIGHUP odrzucony, -dryRun z błędem
 - [ ] 7.7 make check-all (z golangci-lint) przechodzi lokalnie albo w CI
-- [ ] 7.8 Przegląd całości: 7 commitów, rewert faz 4, 5 i 7 bez konfliktów w kodzie
+- [ ] 7.8 Przegląd całości: 7 commitów, rewert faz 7 → 5 → 4 bez konfliktów
