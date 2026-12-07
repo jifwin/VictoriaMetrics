@@ -1,0 +1,167 @@
+=== lib/seriesselector/selector.go
+// Package seriesselector is the domain value object for a series selector (prototype skeleton).
+package seriesselector
+
+import (
+	"errors"
+
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/regexutil"
+)
+
+type Op uint8
+
+const (
+	OpEqual Op = iota
+	OpNotEqual
+	OpRegexp
+	OpNotRegexp
+)
+
+type Matcher struct {
+	name, value string
+	op          Op
+}
+
+func NewMatcher(label string, op Op, value string) Matcher {
+	if label == "__name__" {
+		label = ""
+	}
+	return Matcher{name: label, value: value, op: op}
+}
+
+type Selector struct{ groups [][]Matcher }
+
+var ErrEmptySelector = errors.New("series selector must contain at least one label filter")
+
+func New(groups [][]Matcher) (*Selector, error) {
+	if len(groups) == 0 {
+		return nil, ErrEmptySelector
+	}
+	return &Selector{groups: groups}, nil
+}
+
+type Matching struct{ res []*regexutil.PromRegex }
+
+func (s *Selector) Compile() (*Matching, error) { return &Matching{}, nil }
+
+type Parser interface {
+	ParseSelector(s string) (*Selector, error)
+}
+=== lib/querylang/metricsql_adapter.go
+// Package querylang is the anti-corruption layer for MetricsQL (prototype skeleton).
+package querylang
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/seriesselector"
+	"github.com/VictoriaMetrics/metricsql"
+)
+
+type metricsqlDialect struct{}
+
+func ParseSeriesSelector(s string) (*seriesselector.Selector, error) {
+	_, err := metricsql.Parse(s)
+	return nil, err
+}
+
+func SelectorFromMetricExpr(me *metricsql.MetricExpr) (*seriesselector.Selector, error) { return nil, nil }
+
+func ValidateQuery(q string) error { _, err := metricsql.Parse(q); return err }
+=== lib/querylang/duration/duration.go
+// Package duration is the ACL port for step-free durations (prototype skeleton, native variant: stdlib only).
+package duration
+
+import "errors"
+
+type Policy struct{ AllowNegative bool }
+
+var ErrStepRelative = errors.New("step-relative durations are allowed only inside queries")
+
+func Parse(s string, p Policy) (int64, error) { return 0, nil }
+=== lib/regexutil/compile_cached.go
+package regexutil
+
+import "regexp"
+
+// CompileCached is a prototype stand-in for a cached regexp.Compile.
+func CompileCached(expr string) (*regexp.Regexp, error) { return regexp.Compile(expr) }
+=== lib/storage/zz_selector.go
+package storage
+
+import "github.com/VictoriaMetrics/VictoriaMetrics/lib/seriesselector"
+
+func TagFilterssFromSelector(sel *seriesselector.Selector) [][]TagFilter { return nil }
+=== zz_edges.go files
+--- ./app/vmalert/config/zz_edges.go
+package config
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+)
+
+var _ = querylang.ParseSeriesSelector
+--- ./app/vmalert-tool/unittest/zz_edges.go
+package unittest
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/seriesselector"
+)
+
+var _ = querylang.ParseSeriesSelector
+var _ = seriesselector.New
+--- ./app/vmalert/zz_edges.go
+package main
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/seriesselector"
+)
+
+var _ = querylang.ParseSeriesSelector
+var _ = seriesselector.New
+--- ./app/vmctl/zz_edges.go
+package main
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+)
+
+var _ = querylang.ParseSeriesSelector
+--- ./app/vmselect/prometheus/zz_edges.go
+package prometheus
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+)
+
+var _ = querylang.ParseSeriesSelector
+--- ./app/vmselect/promql/zz_edges.go
+package promql
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/storage"
+)
+
+var _ = querylang.ParseSeriesSelector
+var _ = storage.TagFilterssFromSelector
+--- ./app/vmselect/searchutil/zz_edges.go
+package searchutil
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/storage"
+)
+
+var _ = querylang.ParseSeriesSelector
+var _ = storage.TagFilterssFromSelector
+--- ./lib/promrelabel/zz_edges.go
+package promrelabel
+
+import (
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/seriesselector"
+)
+
+var _ = querylang.ParseSeriesSelector
+var _ = seriesselector.New

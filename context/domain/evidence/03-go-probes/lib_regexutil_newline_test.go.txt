@@ -1,0 +1,17 @@
+package regexutil_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/regexutil"
+	"github.com/VictoriaMetrics/metricsql"
+)
+
+func TestProbeNewline(t *testing.T) {
+	for _, c := range [][2]string{{"a.*", "a\nb"}, {"a.*c", "a\nc"}, {".*", "a\nb"}, {".+", "\n"}, {"a.+", "a\n"}, {"(?s)a.*c", "a\nc"}, {"foo.*bar", "foo\nbar"}} {
+		pr, _ := regexutil.NewPromRegex(c[0])
+		mr, _ := metricsql.CompileRegexpAnchored(c[0])
+		fmt.Printf("re=%-10q s=%-10q promregex=%-5v metricsql=%v\n", c[0], c[1], pr.MatchString(c[1]), mr.MatchString(c[1]))
+	}
+}

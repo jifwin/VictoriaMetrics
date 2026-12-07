@@ -1,0 +1,48 @@
+// place in app/vmalert-tool/unittest/ as zz_probe_test.go, plus testdata/zz-probe-{rules,test}.yaml below
+package unittest
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/promutil"
+)
+
+func TestProbeInputSeriesOps(t *testing.T) {
+	for _, s := range []string{`m{job!="x"}`, `m{job=~"a.*"}`, `m{job!~"z"}`} {
+		var interval promutil.Duration
+		ts, err := parseInputSeries([]series{{Series: s, Values: "1"}}, &interval, time.Now())
+		fmt.Printf("input_series %-16s -> %v err=%v\n", s, ts, err)
+	}
+}
+
+func TestProbeExpSamplesOps(t *testing.T) {
+	failed := UnitTest([]string{"./testdata/zz-probe-test.yaml"}, false, nil, "", "", "", false)
+	fmt.Printf("exp_samples '{__name__=\"m\", job!=\"x\"}' vs actual m{job=\"x\"}: failed=%v\n", failed)
+}
+
+/* testdata/zz-probe-rules.yaml
+groups:
+  - name: g
+    rules:
+      - record: r
+        expr: m
+*/
+/* testdata/zz-probe-test.yaml
+rule_files:
+  - zz-probe-rules.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'm{job="x"}'
+        values: "1+0x10"
+    metricsql_expr_test:
+      - expr: m
+        eval_time: 2m
+        exp_samples:
+          - labels: '{__name__="m", job!="x"}'
+            value: 1
+*/
+// observed @43c036de0: m{job!="x"} -> labels {job="x"}; m{job=~"a.*"} -> {job="a.*"}; exp_samples test: failed=false (passes).

@@ -1,0 +1,82 @@
+package zzprobe
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/flagutil"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/prompb"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/promrelabel"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/promutil"
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/timeutil"
+	"github.com/VictoriaMetrics/metrics"
+	"gopkg.in/yaml.v2"
+)
+
+var inputs = []string{"5i", "$__interval", "-5m", "2h-5m", "300", "1.5h", "0", "1y", "1w", "5m", "1M", "10ms", "-$__interval"}
+
+func TestProbeDurations(t *testing.T) {
+	fmt.Printf("%-14s | %-28s | %-28s | %-28s | %-28s\n", "input", "timeutil.ParseDuration", "promutil.Duration(YAML)", "flagutil.Retention.Set", "flagutil.Extended.Set")
+	for _, s := range inputs {
+		var c1, c2, c3, c4 string
+		if d, err := timeutil.ParseDuration(s); err != nil {
+			c1 = "ERR " + short(err)
+		} else {
+			c1 = d.String()
+		}
+		var pd promutil.Duration
+		if err := yaml.Unmarshal([]byte(fmt.Sprintf("%q", s)), &pd); err != nil {
+			c2 = "ERR " + short(err)
+		} else {
+			c2 = pd.D.String()
+		}
+		var rd flagutil.RetentionDuration
+		if err := rd.Set(s); err != nil {
+			c3 = "ERR " + short(err)
+		} else {
+			c3 = rd.Duration().String()
+		}
+		var ed flagutil.ExtendedDuration
+		if err := ed.Set(s); err != nil {
+			c4 = "ERR " + short(err)
+		} else {
+			c4 = ed.Duration().String()
+		}
+		fmt.Printf("%-14s | %-28s | %-28s | %-28s | %-28s\n", s, c1, c2, c3, c4)
+	}
+}
+
+func short(err error) string {
+	s := err.Error()
+	if len(s) > 24 {
+		s = s[:24]
+	}
+	return s
+}
+
+func TestProbeIfEmptySelector(t *testing.T) {
+	for _, s := range []string{"{}", "foo{}", `{x=""}`} {
+		var ie promrelabel.IfExpression
+		err := ie.Parse(s)
+		if err != nil {
+			fmt.Printf("if %-8q -> parse ERR %v\n", s, err)
+			continue
+		}
+		m1 := ie.Match([]prompb.Label{{Name: "__name__", Value: "foo"}, {Name: "job", Value: "a"}})
+		m2 := ie.Match(nil)
+		fmt.Printf("if %-8q -> parsed; Match(foo{job=a})=%v Match({})=%v\n", s, m1, m2)
+	}
+}
+
+func TestProbeRegexpCacheMetrics(t *testing.T) {
+	// importing lib/timeutil only (as vmbackup/vmauth do) must not, ideally, expose promql metrics
+	_, _ = timeutil.ParseDuration("5m")
+	var sb strings.Builder
+	metrics.WritePrometheus(&sb, false)
+	for _, line := range strings.Split(sb.String(), "\n") {
+		if strings.Contains(line, "promql/regexp") {
+			fmt.Println("METRIC:", line)
+		}
+	}
+}

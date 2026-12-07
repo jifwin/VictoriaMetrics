@@ -1,0 +1,228 @@
+--- a/lib/timeutil/duration.go
++++ b/lib/timeutil/duration.go
+@@ -1,10 +1,10 @@
+ package timeutil
+ 
+ import (
++	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang/duration"
+ 	"fmt"
+ 	"time"
+ 
+-	"github.com/VictoriaMetrics/metricsql"
+ )
+ 
+ var (
+@@ -14,7 +14,7 @@
+ 
+ // ParseDuration parses duration string in Prometheus format
+ func ParseDuration(s string) (time.Duration, error) {
+-	ms, err := metricsql.DurationValue(s, 0)
++	ms, err := duration.Parse(s, duration.Policy{AllowNegative: true})
+ 	if err != nil {
+ 		return 0, err
+ 	}
+--- a/lib/promutil/duration.go
++++ b/lib/promutil/duration.go
+@@ -1,9 +1,9 @@
+ package promutil
+ 
+ import (
++	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang/duration"
+ 	"time"
+ 
+-	"github.com/VictoriaMetrics/metricsql"
+ )
+ 
+ // Duration is duration, which must be used in Prometheus-compatible yaml configs.
+@@ -29,7 +29,7 @@
+ 	if err := unmarshal(&s); err != nil {
+ 		return err
+ 	}
+-	ms, err := metricsql.DurationValue(s, 0)
++	ms, err := duration.Parse(s, duration.Policy{AllowNegative: true})
+ 	if err != nil {
+ 		return err
+ 	}
+--- a/lib/flagutil/duration.go
++++ b/lib/flagutil/duration.go
+@@ -1,6 +1,7 @@
+ package flagutil
+ 
+ import (
++	"github.com/VictoriaMetrics/VictoriaMetrics/lib/querylang/duration"
+ 	"encoding/json"
+ 	"flag"
+ 	"fmt"
+@@ -8,7 +9,6 @@
+ 	"strings"
+ 	"time"
+ 
+-	"github.com/VictoriaMetrics/metricsql"
+ )
+ 
+ // NewRetentionDuration returns new `duration` flag with the given name, defaultValue and description.
+@@ -116,7 +116,7 @@
+ 	if strings.HasSuffix(value, "m") {
+ 		return fmt.Errorf("duration in months must be set with capital `M` suffix, lower case `m` means minutes and not allowed; got %s", value)
+ 	}
+-	msecs, err := metricsql.PositiveDurationValue(value, 0)
++	msecs, err := duration.Parse(value, duration.Policy{})
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -209,7 +209,7 @@
+ 
+ 	// Parse duration with units using metricsql
+ 	value = strings.ToLower(value)
+-	msecs, err := metricsql.PositiveDurationValue(value, 0)
++	msecs, err := duration.Parse(value, duration.Policy{})
+ 	if err != nil {
+ 		return fmt.Errorf("cannot parse duration %q: %w", value, err)
+ 	}
+--- a/lib/storage/index_db.go
++++ b/lib/storage/index_db.go
+@@ -1,6 +1,7 @@
+ package storage
+ 
+ import (
++	"github.com/VictoriaMetrics/VictoriaMetrics/lib/regexutil"
+ 	"bytes"
+ 	"container/heap"
+ 	"context"
+@@ -15,7 +16,6 @@
+ 	"time"
+ 
+ 	"github.com/VictoriaMetrics/fastcache"
+-	"github.com/VictoriaMetrics/metricsql"
+ 	"github.com/cespare/xxhash/v2"
+ 
+ 	"github.com/VictoriaMetrics/VictoriaMetrics/lib/atomicutil"
+@@ -1375,7 +1375,7 @@
+ 		return nil, fmt.Errorf("unexpected tail left after parsing %q: %q", q, tail)
+ 	}
+ 	reStr := "^" + strings.Join(parts, "") + "$"
+-	return metricsql.CompileRegexp(reStr)
++	return regexutil.CompileCached(reStr)
+ }
+ 
+ func getRegexpPartsForGraphiteQuery(q string) ([]string, string) {
+--- a/app/vmselect/netstorage/netstorage.go
++++ b/app/vmselect/netstorage/netstorage.go
+@@ -1,6 +1,7 @@
+ package netstorage
+ 
+ import (
++	"github.com/VictoriaMetrics/VictoriaMetrics/lib/regexutil"
+ 	"container/heap"
+ 	"context"
+ 	"flag"
+@@ -13,7 +14,6 @@
+ 	"unsafe"
+ 
+ 	"github.com/VictoriaMetrics/metrics"
+-	"github.com/VictoriaMetrics/metricsql"
+ 
+ 	"github.com/VictoriaMetrics/VictoriaMetrics/app/vmselect/searchutil"
+ 	"github.com/VictoriaMetrics/VictoriaMetrics/app/vmstorage"
+@@ -1273,7 +1273,7 @@
+ 	// Anchor filter regexp to the beginning of the string as Graphite does.
+ 	// See https://github.com/graphite-project/graphite-web/blob/3ad279df5cb90b211953e39161df416e54a84948/webapp/graphite/tags/localdatabase.py#L157
+ 	filter = "^(?:" + filter + ")"
+-	re, err := metricsql.CompileRegexp(filter)
++	re, err := regexutil.CompileCached(filter)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("cannot parse regexp filter=%q: %w", filter, err)
+ 	}
+--- a/app/vmselect/graphite/metrics_api.go
++++ b/app/vmselect/graphite/metrics_api.go
+@@ -1,6 +1,7 @@
+ package graphite
+ 
+ import (
++	"github.com/VictoriaMetrics/VictoriaMetrics/lib/regexutil"
+ 	"context"
+ 	"fmt"
+ 	"math"
+@@ -18,7 +19,6 @@
+ 	"github.com/VictoriaMetrics/VictoriaMetrics/lib/logger"
+ 	"github.com/VictoriaMetrics/VictoriaMetrics/lib/storage"
+ 	"github.com/VictoriaMetrics/metrics"
+-	"github.com/VictoriaMetrics/metricsql"
+ )
+ 
+ // MetricsFindHandler implements /metrics/find handler.
+@@ -357,7 +357,7 @@
+ 	if len(tail) > 0 {
+ 		return nil, fmt.Errorf("unexpected tail left after parsing query %q; tail: %q", query, tail)
+ 	}
+-	re, err := metricsql.CompileRegexp(rs)
++	re, err := regexutil.CompileCached(rs)
+ 	regexpCache[k] = &regexpCacheEntry{
+ 		re:  re,
+ 		err: err,
+--- a/lib/promrelabel/if_expression.go
++++ b/lib/promrelabel/if_expression.go
+@@ -65,17 +65,6 @@
+ 	return nil
+ }
+ 
+-// ParseFromMetricExpr parses if from given MetricExpr
+-func (ie *IfExpression) ParseFromMetricExpr(me *metricsql.MetricExpr) error {
+-	var ieLocal ifExpression
+-	if err := ieLocal.parseFromMetricExpr(me); err != nil {
+-		return err
+-	}
+-
+-	ie.ies = []*ifExpression{&ieLocal}
+-	return nil
+-}
+-
+ // UnmarshalJSON unmarshals ie from JSON data.
+ func (ie *IfExpression) UnmarshalJSON(data []byte) error {
+ 	var v any
+--- a/app/vmselect/searchutil/searchutil.go
++++ b/app/vmselect/searchutil/searchutil.go
+@@ -309,12 +309,12 @@
+ 	if len(me.LabelFilterss) == 0 {
+ 		return nil, fmt.Errorf("labelFilterss cannot be empty")
+ 	}
+-	tfss := ToTagFilterss(me.LabelFilterss)
++	tfss := removedToTagFilterss(me.LabelFilterss)
+ 	return tfss, nil
+ }
+ 
+ // ToTagFilterss converts lfss to or-delimited slices of storage.TagFilter
+-func ToTagFilterss(lfss [][]metricsql.LabelFilter) [][]storage.TagFilter {
++func removedToTagFilterss(lfss [][]metricsql.LabelFilter) [][]storage.TagFilter {
+ 	tfss := make([][]storage.TagFilter, len(lfss))
+ 	for i, lfs := range lfss {
+ 		tfs := make([]storage.TagFilter, len(lfs))
+@@ -342,3 +342,6 @@
+ func GetMaxQueryLen() int {
+ 	return maxQueryLen.IntN()
+ }
++
++// EngineOnlyToTagFilterss is a prototype probe.
++var EngineOnlyToTagFilterss = removedToTagFilterss
+--- a/app/vmselect/promql/eval.go
++++ b/app/vmselect/promql/eval.go
+@@ -1820,7 +1820,7 @@
+ 	}
+ 
+ 	// Fetch the result.
+-	tfss := searchutil.ToTagFilterss(me.LabelFilterss)
++	tfss := searchutil.EngineOnlyToTagFilterss(me.LabelFilterss)
+ 	tfss = searchutil.JoinTagFilterss(tfss, ec.EnforcedTagFilterss)
+ 	minTimestamp := ec.Start
+ 	if needSilenceIntervalForRollupFunc[funcName] {
+--- a/app/vmselect/promql/transform.go
++++ b/app/vmselect/promql/transform.go
+@@ -246,7 +246,7 @@
+ 	if !ok {
+ 		return rvs
+ 	}
+-	tfss := searchutil.ToTagFilterss(me.LabelFilterss)
++	tfss := searchutil.EngineOnlyToTagFilterss(me.LabelFilterss)
+ 	if len(tfss) != 1 {
+ 		return rvs
+ 	}

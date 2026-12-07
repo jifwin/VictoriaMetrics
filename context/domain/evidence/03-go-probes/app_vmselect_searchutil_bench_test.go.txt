@@ -1,0 +1,27 @@
+package searchutil
+
+import (
+	"testing"
+
+	"github.com/VictoriaMetrics/metricsql"
+)
+
+const benchSel = `http_requests_total{job="api",instance=~"10\\.0\\..+",code!~"5..",env!="dev"}`
+
+func BenchmarkZZParseMetricSelector(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ParseMetricSelector(benchSel); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkZZToTagFilterss(b *testing.B) {
+	e, _ := metricsql.Parse(benchSel)
+	lfss := e.(*metricsql.MetricExpr).LabelFilterss
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = ToTagFilterss(lfss)
+	}
+}

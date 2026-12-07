@@ -1,0 +1,19 @@
+// place in app/vmalert/ as zz_probe_test.go (package main)
+package main
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/VictoriaMetrics/metricsql"
+)
+
+func TestProbeVmalertMatch(t *testing.T) {
+	for _, s := range []string{`{a=~"("}`, `{}`, `{a=~"b"}`} {
+		m, err := getMatchFilters([]string{s})
+		fmt.Printf("getMatchFilters(%s) -> filters=%v err=%v\n", s, m, err)
+	}
+	bad := metricsql.LabelFilter{Label: "a", Value: "(", IsRegexp: true}
+	fmt.Printf("isLabelFilterMatch(bad regexp) = %v\n", isLabelFilterMatch("x", bad))
+}
+// observed @43c036de0: `{a=~"("}` -> 400 from parser ("invalid regexp"); `{}` -> 400; isLabelFilterMatch error branch unreachable via HTTP.

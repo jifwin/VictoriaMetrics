@@ -1,0 +1,15 @@
+package main
+
+import "testing"
+
+func BenchmarkZZAlertsMatch(b *testing.B) {
+	ms, err := getMatchFilters([]string{`{severity=~"crit.*|page",team!="infra"}`, `{alertname="X"}`})
+	if err != nil {
+		b.Fatal(err)
+	}
+	labels := map[string]string{"alertname": "HighLatency", "severity": "critical", "team": "api", "instance": "10.0.0.1:8080"}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = areLabelsMatch(labels, ms)
+	}
+}

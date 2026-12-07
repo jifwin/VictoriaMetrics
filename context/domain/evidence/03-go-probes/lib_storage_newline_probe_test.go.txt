@@ -1,0 +1,27 @@
+package storage
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestProbeStorageNewline(t *testing.T) {
+	cp := []byte("p")
+	key := []byte("key")
+	for _, c := range [][2]string{{"a.*", "a\nb"}, {"a.*c", "a\nc"}, {".*", "a\nb"}, {".+", "\n"}, {"foo.*bar", "foo\nbar"}, {"a)(b", "ab"}} {
+		var tf tagFilter
+		if err := tf.Init(cp, key, []byte(c[0]), false, true); err != nil {
+			fmt.Printf("storage re=%-10q -> Init ERR %v\n", c[0], err)
+			continue
+		}
+		// value is matched as suffix after the common literal prefix
+		v := c[1]
+		pfx := string(tf.prefix[len(cp)+len(marshalTagValue(nil, key)):])
+		if len(pfx) > len(v) || v[:len(pfx)] != pfx {
+			fmt.Printf("storage re=%-10q s=%-10q -> prefix mismatch (no match)\n", c[0], v)
+			continue
+		}
+		ok, err := tf.matchSuffix(marshalTagValue(nil, []byte(v[len(pfx):])))
+		fmt.Printf("storage re=%-10q s=%-10q -> match=%v err=%v\n", c[0], v, ok, err)
+	}
+}

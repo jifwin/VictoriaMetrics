@@ -1,0 +1,34 @@
+package regexutil_test
+
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/VictoriaMetrics/VictoriaMetrics/lib/regexutil"
+	"github.com/VictoriaMetrics/metricsql"
+)
+
+func FuzzPromRegexVsMetricsqlAnchored(f *testing.F) {
+	for _, p := range []string{"a.*", "foo|bar", ".+b", "(?i)abc", "", ".*", "^a", "a$", "a|", "(a|b)c", ".*foo.*", "foo.+", "[a-c]+", "a\\.b", "(?s).*", "x?", "a)(b"} {
+		for _, s := range []string{"", "a", "abc", "foo", "xfoo", "a\nb", "FOO", "a.b", "ab"} {
+			f.Add(p, s)
+		}
+	}
+	f.Fuzz(func(t *testing.T, p, s string) {
+		if !utf8.ValidString(p) || len(p) > 64 || strings.ContainsAny(s+p, "\n\r") {
+			return
+		}
+		pr, err1 := regexutil.NewPromRegex(p)
+		mr, err2 := metricsql.CompileRegexpAnchored(p)
+		if (err1 == nil) != (err2 == nil) {
+			return // known class: metricsql accepts unbalanced parens via ^(?:...)$ wrapping
+		}
+		if err1 != nil {
+			return
+		}
+		if a, b := pr.MatchString(s), mr.MatchString(s); a != b {
+			t.Fatalf("match differs for re=%q s=%q: promregex=%v metricsql=%v", p, s, a, b)
+		}
+	})
+}
