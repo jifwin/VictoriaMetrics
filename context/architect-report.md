@@ -4,17 +4,10 @@
 
 ## 1. Opisane projekty
 
-Wszystkie artefakty powstały na **jednym** repozytorium: **VictoriaMetrics**, lokalnym forku upstreamu `VictoriaMetrics/VictoriaMetrics`.
+Wszystkie artefakty powstały na **jednym** repozytorium: **VictoriaMetrics** (lokalny fork upstreamu `VictoriaMetrics/VictoriaMetrics`), na kodzie z gałęzi **master**, stan na **2026-12-04** (data odcięcia [L2]).
 
 - **Stack:** monorepo w Go (`app/` to binarki, `lib/` to biblioteki, zależności są vendorowane, go1.27.4) oraz vmui w React/TypeScript [L2].
 - **Skala:** w całej historii 13 231 commitów. W oknie 12 miesięcy policzono 1 462 commity od 119 autorów-ludzi. Mapa wyróżnia 13 capabilities, a repo buduje 8 binarek VM [L2; L5-3 §7.1]. Liczby linii kodu (LOC) nie podaje żaden artefakt (**BRAK artefaktu**).
-
-| Artefakt | Repo @ commit |
-|---|---|
-| L2 mapa | VictoriaMetrics, master @ `3018bde59` |
-| L3 research | VictoriaMetrics @ `e1c2848e7` (= `3018bde59` + commit z dokumentacją) |
-| L4 plan | VictoriaMetrics: wynika ze ścieżek i z odwołania do L3 (TD2, V24). Commita w nagłówku brak (**BRAK w artefakcie**) |
-| L5 destylacja + glosariusz / niezmiennik / ACL | VictoriaMetrics @ `5aa7c41a9` / `f92dc7dea` / `43c036de0` |
 
 ## 2. Mapa projektu (L2)
 
